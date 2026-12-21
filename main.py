@@ -210,7 +210,7 @@ class App:
         # Audio subsystem + translator.
         self.audio = AudioManager(
             sample_rate=self.config.get("sample_rate", 48000))
-        self.translator = Translator()
+        self.translator = Translator(mymemory_key=self.config.get("mymemory_key"))
 
         # Enumerate devices and apply sensible defaults.
         inputs, outputs = self.audio.list_devices()

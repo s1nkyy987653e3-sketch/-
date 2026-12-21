@@ -29,7 +29,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from typing import Dict
+from typing import Dict, Optional
 
 import edge_tts
 import speech_recognition as sr
@@ -49,7 +49,8 @@ EDGE_TTS_VOICES: Dict[str, str] = {
 class Translator:
     """Wraps STT + translation + TTS into a single reusable object."""
 
-    def __init__(self, source_lang: str = "ru-RU", target_lang: str = "en") -> None:
+    def __init__(self, source_lang: str = "ru-RU", target_lang: str = "en",
+                 mymemory_key: Optional[str] = None) -> None:
         self.source_lang = source_lang
 
         # SpeechRecognition recognizer. A modest energy threshold avoids
@@ -71,6 +72,15 @@ class Translator:
         # ISO codes for the fallback HTTP endpoint (deep-translator's MyMemory
         # validator rejects ISO codes, so we talk to the REST API directly).
         self._target_lang = target_lang
+
+        # Optional free MyMemory API key (raises the daily quota). Register at
+        # https://www.mymemory.translated.net/ for a key in ~10 seconds — free.
+        self.mymemory_key = (mymemory_key or "").strip() or None
+
+        # Per-backend cooldown timestamps: if a backend returns HTTP 429 we
+        # stop hammering it for a while (refilled over time).
+        self._cooldown: Dict[str, float] = {"google": 0.0, "mymemory": 0.0}
+        self._cooldown_sec = 30.0
 
     # ------------------------------------------------------------------
     # STT
@@ -98,60 +108,114 @@ class Translator:
                 time.sleep(wait)
             self._last_call_ts = time.monotonic()
 
+    def _on_cooldown(self, backend: str) -> bool:
+        return time.monotonic() < self._cooldown.get(backend, 0.0)
+
+    def _start_cooldown(self, backend: str) -> None:
+        self._cooldown[backend] = time.monotonic() + self._cooldown_sec
+
+    @staticmethod
+    def _is_rate_limited(exc: Exception) -> bool:
+        s = str(exc).lower()
+        return "429" in s or "too many requests" in s or "too_many_requests" in s
+
     def _translate_mymemory(self, text: str) -> str:
         """
         Free, key-less fallback translation via the MyMemory REST API.
         Uses plain ISO language codes (ru|en) and the stdlib only, so it has no
         validator or bundled dependency that can crash on startup.
         """
+        params = {"q": text, "langpair": f"ru|{self._target_lang}"}
+        if self.mymemory_key:
+            params["key"] = self.mymemory_key
         url = (
             "https://api.mymemory.translated.net/get?"
-            + urllib.parse.urlencode({"q": text, "langpair": f"ru|{self._target_lang}"})
+            + urllib.parse.urlencode(params)
         )
         req = urllib.request.Request(url, headers={"User-Agent": "VoiceTranslator/1.0"})
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        if data.get("responseStatus") not in (200, "200"):
-            raise RuntimeError(f"MyMemory error: {data}")
+        status = data.get("responseStatus")
+        if status not in (200, "200"):
+            detail = (data.get("responseDetails") or data.get("response")
+                      or data.get("error") or data)
+            raise RuntimeError(f"MyMemory error: {detail}")
         translated = (data.get("responseData") or {}).get("translatedText", "")
         if not translated:
             raise RuntimeError("MyMemory returned empty translation")
         return translated
 
+    def _try_google(self, text: str, attempts: int = 2) -> Optional[str]:
+        for i in range(attempts):
+            try:
+                out = self.gt.translate(text)
+                self.last_backend = "google"
+                return out
+            except Exception as exc:
+                if self._is_rate_limited(exc):
+                    logger.warning("Google: 429 rate-limited (attempt %d/%d).",
+                                   i + 1, attempts)
+                    self._start_cooldown("google")
+                else:
+                    logger.warning("Google translate error (attempt %d/%d): %s",
+                                   i + 1, attempts, exc)
+                if i < attempts - 1:
+                    time.sleep(1.5 * (i + 1))
+        return None
+
+    def _try_mymemory(self, text: str, attempts: int = 2) -> Optional[str]:
+        for i in range(attempts):
+            try:
+                out = self._translate_mymemory(text)
+                self.last_backend = "mymemory"
+                return out
+            except Exception as exc:
+                if self._is_rate_limited(exc):
+                    logger.warning("MyMemory: 429 rate-limited (attempt %d/%d).",
+                                   i + 1, attempts)
+                    self._start_cooldown("mymemory")
+                else:
+                    logger.warning("MyMemory error (attempt %d/%d): %s",
+                                   i + 1, attempts, exc)
+                if i < attempts - 1:
+                    time.sleep(1.5 * (i + 1))
+        return None
+
     def translate(self, text: str) -> str:
         """
         Translate Russian text to the target language.
 
-        Uses GoogleTranslator first (spec backend). If Google rate-limits the
-        request (HTTP 429 "TooManyRequests") or otherwise fails, it transparently
-        falls back to the free MyMemory REST API. Returns the backend used via
-        ``self.last_backend`` ("google" / "mymemory").
+        Order of attempts:
+          1) GoogleTranslator (spec backend) — up to 2 attempts, with a cooldown
+             so we don't keep hammering it while it is rate-limiting us.
+          2) Free MyMemory REST API — up to 2 attempts (uses the optional API key
+             if configured, which raises the daily quota).
+
+        Returns the translated text; ``self.last_backend`` says which backend
+        served it ("google" / "mymemory").
+        Raises RuntimeError when every backend is unavailable/rate-limited.
         """
         if not text:
             return ""
         self._throttle()
 
-        # 1) Primary: GoogleTranslator.
-        try:
-            out = self.gt.translate(text)
-            self.last_backend = "google"
-            return out
-        except Exception as exc:
-            if "TooManyRequests" in str(exc):
-                logger.warning("Google translate rate-limited; using fallback. %s", exc)
-                time.sleep(0.5)
-            else:
-                logger.warning("Google translate error: %s", exc)
+        # 1) Primary (skip if Google is currently in cooldown).
+        if not self._on_cooldown("google"):
+            out = self._try_google(text)
+            if out:
+                return out
 
-        # 2) Fallback: MyMemory REST API (free, no key, stdlib only).
-        try:
-            out = self._translate_mymemory(text)
-            self.last_backend = "mymemory"
-            logger.info("Translation served by MyMemory fallback.")
-            return out
-        except Exception as exc:
-            logger.error("MyMemory fallback also failed: %s", exc)
-            raise
+        # 2) Fallback (skip if MyMemory is currently in cooldown).
+        if not self._on_cooldown("mymemory"):
+            out = self._try_mymemory(text)
+            if out:
+                logger.info("Translation served by MyMemory fallback.")
+                return out
+
+        raise RuntimeError(
+            "Translation unavailable (all free backends rate-limited/down). "
+            "Wait ~30 s, or register a free MyMemory key in config.json to raise the quota."
+        )
 
     # ------------------------------------------------------------------
     # TTS (edge-tts, async)

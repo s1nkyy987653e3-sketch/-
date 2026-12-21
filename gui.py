@@ -34,6 +34,9 @@ class ConfigManager:
         "hotkey": "caps_lock",        # pynput key name
         "voice": "en-US-ChristopherNeural",
         "sample_rate": 48000,
+        # Optional free MyMemory API key (raises the daily quota).
+        # Get one at https://www.mymemory.translated.net/ — free, ~10 seconds.
+        "mymemory_key": "",
     }
 
     def __init__(self, path: Optional[str] = None) -> None:

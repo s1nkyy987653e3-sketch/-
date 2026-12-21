@@ -23,7 +23,10 @@
 - **Перевод Русский → Английский**:
   - STT: `SpeechRecognition` → Google Web Speech API (`ru-RU`)
   - Перевод: `deep-translator` → Google Translator (при получении `429 TooManyRequests`
-    автоматически переключается на бесплатный MyMemory REST API — оба без ключей API)
+    автоматически переключается на бесплатный MyMemory REST API — оба без ключей API).
+    При частых запросах Google/MyMemory временно «отдыхают» (cooldown ~30 с),
+    чтобы избежать постоянных 429. Опционально можно добавить бесплатный API-ключ
+    MyMemory в `config.json` — он поднимает дневную квоту (см. раздел ниже).
   - TTS: `edge-tts` → нейроголос Microsoft Edge (`en-US-ChristopherNeural`,
     `GuyNeural`, `JennyNeural`, …)
 - **Двойная маршрутизация звука** — английская речь одновременно воспроизводится
@@ -138,7 +141,7 @@ PyInstaller **не умеет кросс-компилировать**, поэт�
 |------|------------|
 | `main.py` | Точка входа — горячие клавиши, потоки-обработчики и GUI; запуск конвейера. |
 | `audio_manager.py` | Перечисление устройств, запись push-to-talk, воспроизведение на 2 устройства. |
-| `translator.py` | STT (Google Web Speech) + перевод (deep-translator) + TTS (edge-tts). |
+| `translator.py` | STT (Google Web Speech) + перевод (deep-translator → Google Translator, fallback MyMemory REST) + TTS (edge-tts). |
 | `gui.py` | Тёмный интерфейс `customtkinter` + `ConfigManager` (`config.json`). |
 | `requirements.txt` | Все зависимости (без тяжёлых ML-фреймворков). |
 | `config.json` | Создаётся автоматически; хранит ваши настройки. |
@@ -166,6 +169,7 @@ PyInstaller **не умеет кросс-компилировать**, поэт�
 | Горячая клавиша не срабатывает в игре | Запустите приложение **от имени Администратора**, чтобы низкоуровневый перехват клавиатуры был виден полноэкранной игре. Не назначайте клавишу, которую уже использует игра. |
 | Напарники ничего не слышат | Убедитесь, что вход голосового клиента — **CABLE Output**, а в приложении Output 2 — **CABLE Input**. |
 | `ModuleNotFoundError` / не играет MP3 | Установите `soundfile>=0.12.1` и `miniaudio` (`pip install -r requirements.txt`). |
+| `HTTP 429 Too Many Requests` / «Translation unavailable» | Free endpoints (Google/MyMemory) rate-limit the IP. Wait ~30 s. To raise the quota, register a FREE optional MyMemory key at https://www.mymemory.translated.net/ (no card, ~10 s), then put the key into `config.json` as `"mymemory_key": "ВАШ_КЛЮЧ"` (works without editing code). |
 | Большая задержка | Говорите короче и выберите `en-US-GuyNeural` / `ChristopherNeural` (самые быстрые). Задержка видна в журнале. |
 
 ---
