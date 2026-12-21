@@ -37,6 +37,8 @@ class ConfigManager:
         # Optional free MyMemory email (raises the daily quota ~10x).
         # No registration needed — just enter a valid email in the field below.
         "mymemory_email": "",
+        # Monitor the translation in the user's own headphones.
+        "monitor_enabled": True,
     }
 
     def __init__(self, path: Optional[str] = None) -> None:
@@ -108,7 +110,7 @@ class TranslatorGUI:
 
         self.root = ctk.CTk()
         self.root.title("Push-to-Talk Voice Translator for Gamers")
-        self.root.geometry("780x880")
+        self.root.geometry("780x920")
         self.root.resizable(False, False)
 
         self._build_header()
@@ -158,6 +160,17 @@ class TranslatorGUI:
             frame, self.output_devices, self.config.get("output_device_1"),
             lambda idx: self._emit_device("output1", idx))
         self.output1_menu.grid(row=row, column=1, padx=14, pady=10, sticky="ew")
+        row += 1
+
+        # --- Monitoring toggle (is the user allowed to hear the output too?) ---
+        self.monitor_var = ctk.BooleanVar(value=bool(self.config.get("monitor_enabled", True)))
+        self.monitor_check = ctk.CTkCheckBox(
+            frame, text="🔊  Мне тоже слышно (мониторинг собственного голоса)",
+            variable=self.monitor_var,
+            command=self._on_monitor_toggle,
+            font=ctk.CTkFont(size=12))
+        self.monitor_check.grid(row=row, column=0, columnspan=2,
+                                padx=14, pady=(0, 8), sticky="w")
         row += 1
 
         # --- Output 2: virtual cable ---
@@ -279,6 +292,11 @@ class TranslatorGUI:
         cb = self.cb.get("voice")
         if vid and callable(cb):
             cb(vid)
+
+    def _on_monitor_toggle(self) -> None:
+        cb = self.cb.get("monitor")
+        if callable(cb):
+            cb(bool(self.monitor_var.get()))
 
     def _on_key_change(self) -> None:
         """Persist the optional MyMemory email from the GUI entry."""

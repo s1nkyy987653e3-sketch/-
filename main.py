@@ -274,6 +274,7 @@ class App:
                 "voice": self._on_voice_change,
                 "mymemory_email": self._on_mymemory_email,
                 "auto_mode": self._on_auto_toggle,
+                "monitor": self._on_monitor_toggle,
                 "rebind": self._on_rebind,
                 "toggle": self._on_toggle,
                 "save": self._on_save,
@@ -317,6 +318,10 @@ class App:
         self.translator.mymemory_email = value
         self.gui_log(f"[INFO] Email MyMemory обновлён ({'установлен' if value else 'удалён'}).")
 
+    def _on_monitor_toggle(self, enabled) -> None:
+        self.config.set("monitor_enabled", bool(enabled))
+        self.gui_log(f"[INFO] Мониторинг собственного голоса: {'включён' if enabled else 'выключен'}.")
+
     def _on_rebind(self) -> None:
         self.gui_log("[INFO] Нажмите новую клавишу push-to-talk…")
         self.hotkey.begin_rebind()
@@ -336,6 +341,7 @@ class App:
             if self.auto_mode:
                 self._on_auto_toggle()  # reverses auto-mode
             self.audio.stop_recording()
+            self.audio.stop_playback()
             self.gui.set_recording(False)
             self.gui_log("[INFO] Мониторинг остановлен.")
 
@@ -345,6 +351,8 @@ class App:
         self.config.save()
         try:
             self.audio.stop_auto_capture()
+            self.audio.stop_recording()
+            self.audio.stop_playback()
         except Exception:
             pass
 
@@ -423,11 +431,19 @@ class App:
                 self.gui_log("[ВНИМАНИЕ] TTS вернул пустое аудио.")
                 return
 
-            # 5) Decode + play to headphones AND virtual cable together.
+            # 5) Decode, normalize loudness (so the friend hears it clearly),
+            #    then play to headphones (if monitoring) AND the virtual cable.
             pcm, rate = self.audio.decode_mp3(mp3)
-            out1 = self.config.get("output_device_1")
+            pcm = self.audio.normalize_pcm(pcm)
+            monitor = bool(self.config.get("monitor_enabled", True))
+            out1 = self.config.get("output_device_1") if monitor else None
             out2 = self.config.get("output_device_2")
-            threads = self.audio.play(pcm, rate, [out1, out2])
+
+            # Drop devices that no longer exist (e.g. cable unplugged).
+            out1 = out1 if (out1 is not None and any(i == out1 for i, _ in self.output_devices)) else None
+            out2 = out2 if (out2 is not None and any(i == out2 for i, _ in self.output_devices)) else None
+
+            self.audio.play(pcm, rate, [out1, out2])
 
             def _name(idx):
                 if idx is None:

@@ -30,7 +30,8 @@ import io
 import logging
 import threading
 import time
-from typing import Callable, List, Optional, Tuple
+from collections import deque
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import sounddevice as sd
@@ -58,6 +59,7 @@ class AudioManager:
         self._stream = None
         self._recording = False
         self._buffer: List[bytes] = []
+        self._players: Dict[int, dict] = {}
 
         # --- Auto (no-keypress) dialogue mode ---
         self._auto_stop = threading.Event()
@@ -303,6 +305,27 @@ class AudioManager:
     # ------------------------------------------------------------------
     # Playback
     # ------------------------------------------------------------------
+    @staticmethod
+    def normalize_pcm(pcm: np.ndarray, target_peak: float = 0.85) -> np.ndarray:
+        """
+        Scale int16 PCM so its peak reaches ``target_peak`` of full-scale.
+
+        Keeps a consistent loudness so the friend in the voice chat always
+        hears the line clearly. Does not cut audio that is already loud.
+        """
+        arr = np.asarray(pcm, dtype=np.int16).reshape(-1)
+        if arr.size == 0:
+            return arr
+        peak = int(np.max(np.abs(arr))) if arr.size else 0
+        if peak <= 0:
+            return arr
+        target = int(target_peak * 32767)
+        if peak >= target:
+            return arr
+        gain = target / peak
+        scaled = arr.astype(np.float32) * gain
+        return np.clip(scaled, -32768, 32767).astype(np.int16)
+
     def decode_mp3(self, mp3_bytes: bytes) -> Tuple[np.ndarray, int]:
         """
         Decode MP3 bytes into a 16-bit mono numpy array + sample rate.
@@ -332,40 +355,64 @@ class AudioManager:
         return (np.frombuffer(decoded.samples, dtype=np.int16),
                 decoded.sample_rate)
 
+    def _ensure_player(self, device: int) -> None:
+        if device in self._players:
+            return
+        entry = {"queue": deque(), "stop": threading.Event(),
+                 "lock": threading.Lock()}
+        self._players[device] = entry
+
+        def _loop() -> None:
+            while not entry["stop"].is_set():
+                with entry["lock"]:
+                    if entry["queue"]:
+                        item = entry["queue"].popleft()
+                    else:
+                        item = None
+                if item is None:
+                    time.sleep(0.05)
+                    continue
+                pcm, rate = item
+                try:
+                    sd.play(pcm, samplerate=rate, device=device, blocking=True)
+                except Exception as exc:
+                    logger.error("Playback failed on device #%s: %s", device, exc)
+
+        t = threading.Thread(target=_loop, name=f"play-device-{device}",
+                             daemon=True)
+        t.start()
+
     def play(self, pcm_int16: np.ndarray, samplerate: int,
-             devices: List[Optional[int]]) -> List[threading.Thread]:
+             devices: List[Optional[int]]) -> None:
         """
         Play the same PCM buffer to several output devices concurrently.
 
-        Each device gets its own daemon thread calling sd.play(blocking=True),
-        so audio is delivered to headphones and the virtual cable at the same
-        time. Returns the list of started threads.
+        Each device has its own background queue+thread, so playback NEVER
+        overlaps itself (the friend always hears the full line) and never
+        gets cut off by a newer turn firing in between. The latest turn wins
+        if speech is rapid (old queued items beyond capacity are dropped).
         """
         targets = [d for d in devices if d is not None]
         if not targets:
             logger.warning("No output devices configured — nothing to play.")
-            return []
-        # Supersede any in-flight playback on the same host (avoids stale
-        # overlapping audio, e.g. between back-to-back turns).
+            return
+        for dev in targets:
+            self._ensure_player(dev)
+            entry = self._players[dev]
+            with entry["lock"]:
+                if len(entry["queue"]) >= 2:
+                    entry["queue"].popleft()  # only the latest turns matter
+                entry["queue"].append((pcm_int16, samplerate))
+
+    def stop_playback(self) -> None:
+        """Halve the play queues (used on shutdown / STOP)."""
         try:
             sd.stop()
         except Exception:
             pass
-        threads: List[threading.Thread] = []
-        for dev in targets:
-            t = threading.Thread(
-                target=self._play_one,
-                args=(pcm_int16, samplerate, dev),
-                daemon=True,
-            )
-            t.start()
-            threads.append(t)
-        return threads
+        for dev, entry in list(self._players.items()):
+            with entry["lock"]:
+                entry["queue"].clear()
+        logger.info("Playback queues cleared")
 
-    @staticmethod
-    def _play_one(pcm: np.ndarray, samplerate: int, device: int) -> None:
-        """Blocking playback to a single device (runs in its own thread)."""
-        try:
-            sd.play(pcm, samplerate=samplerate, device=device, blocking=True)
-        except Exception as exc:
-            logger.error("Playback failed on device #%s: %s", device, exc)
+
