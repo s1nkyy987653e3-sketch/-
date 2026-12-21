@@ -40,12 +40,13 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: VoiceTranslator v1.0.0
+          tag_name: v1.0.1
+          name: VoiceTranslator v1.0.1
           body: |
             Готовый автономный .exe — Push-to-Talk голосовой переводчик (RU → EN).
             Запускайте от имени администратора для глобальной клавиши в играх.
             Не забудьте установить VB-Audio Virtual Cable.
+            Добавлена кнопка «Копировать журнал» и запись app.log с полным traceback.
           files: dist/VoiceTranslator.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

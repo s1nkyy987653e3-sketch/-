@@ -225,10 +225,18 @@ class TranslatorGUI:
     def _build_log(self) -> None:
         frame = ctk.CTkFrame(self.root, corner_radius=12)
         frame.pack(fill="both", expand=True, padx=16, pady=(8, 16))
-        ctk.CTkLabel(frame, text="📜  Журнал / Статус",
+
+        # Header: title + "copy log" button (so errors are easy to share).
+        header = ctk.CTkFrame(frame, fg_color="transparent")
+        header.pack(fill="x", padx=14, pady=(10, 4))
+        ctk.CTkLabel(header, text="📜  Журнал / Статус",
                      anchor="w",
-                     font=ctk.CTkFont(weight="bold")).pack(anchor="w",
-                                                           padx=14, pady=(10, 4))
+                     font=ctk.CTkFont(weight="bold")).pack(side="left")
+        self.copy_btn = ctk.CTkButton(
+            header, text="Копировать журнал", width=150,
+            command=self._on_copy_log)
+        self.copy_btn.pack(side="right")
+
         self.log_box = ctk.CTkTextbox(frame, corner_radius=8, wrap="word")
         self.log_box.pack(fill="both", expand=True, padx=14, pady=(0, 12))
         self.log_box.configure(state="disabled")
@@ -306,6 +314,17 @@ class TranslatorGUI:
         self.root.after(0, _u)
 
     # ------------------------------------------------------------------
+    def _on_copy_log(self) -> None:
+        """Copy the entire log to the system clipboard for easy sharing."""
+        try:
+            text = self.log_box.get("1.0", "end")
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            self.log("[INFO] Журнал скопирован в буфер обмена — "
+                     "вставьте (Ctrl+V) сюда или в чат.")
+        except Exception as exc:
+            self.log(f"[ОШИБКА] Не удалось скопировать журнал: {exc}")
+
     def _on_close(self) -> None:
         cb = self.cb.get("save")
         if callable(cb):

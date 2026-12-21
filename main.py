@@ -31,6 +31,8 @@ busy until the hotkey is pressed.
 from __future__ import annotations
 
 import logging
+import os
+import sys
 import threading
 import time
 import traceback
@@ -49,6 +51,41 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 logger = logging.getLogger("VoiceTranslator")
+
+
+def _app_log_path() -> str:
+    """Path for the persistent debug log (next to the .exe when frozen)."""
+    if getattr(sys, "frozen", False):
+        base = os.path.dirname(sys.executable)
+    else:
+        base = os.getcwd()
+    return os.path.join(base, "app.log")
+
+
+def _setup_logging() -> None:
+    """Also mirror all logs (with full tracebacks) to app.log on disk."""
+    try:
+        fh = logging.FileHandler(_app_log_path(), encoding="utf-8")
+        fh.setLevel(logging.DEBUG)
+        fh.setFormatter(logging.Formatter(
+            "%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        logging.getLogger().addHandler(fh)
+        logging.getLogger().setLevel(logging.DEBUG)
+    except Exception as exc:  # pragma: no cover - disk/permission issue
+        logger.warning("Could not attach file logger: %s", exc)
+
+
+def _excepthook(exc_type, exc, tb) -> None:
+    logger.error("Uncaught exception:", exc_info=(exc_type, exc, tb))
+
+
+def _thread_excepthook(args) -> None:
+    logger.error("Uncaught thread exception:",
+                 exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+
+
+sys.excepthook = _excepthook
+threading.excepthook = _thread_excepthook
 
 
 # ----------------------------------------------------------------------
@@ -316,7 +353,8 @@ class App:
         except sr.RequestError as exc:
             self.gui_log(f"[ОШИБКА] Сервис распознавания недоступен: {exc}")
         except Exception as exc:
-            self.gui_log(f"[ОШИБКА] Ошибка конвейера: {exc}")
+            self.gui_log(f"[ОШИБКА] Ошибка конвейера: {type(exc).__name__}: {exc}")
+            logger.exception("Pipeline error")
             logger.exception("Pipeline error:\n%s", traceback.format_exc())
 
     # -- helpers -------------------------------------------------------
@@ -334,10 +372,11 @@ class App:
 
 
 def main() -> None:
+    _setup_logging()
     try:
         App()
     except Exception:
-        # Surface any fatal startup error to the console.
+        # Surface any fatal startup error to the console + app.log.
         logging.exception("Fatal error during startup:")
         raise
 
