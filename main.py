@@ -236,6 +236,7 @@ class App:
             callbacks={
                 "device": self._on_device_change,
                 "voice": self._on_voice_change,
+                "mymemory_key": self._on_mymemory_key,
                 "rebind": self._on_rebind,
                 "toggle": self._on_toggle,
                 "save": self._on_save,
@@ -273,6 +274,11 @@ class App:
 
     def _on_voice_change(self, voice_id: str) -> None:
         self.config.set("voice", voice_id)
+
+    def _on_mymemory_key(self, value) -> None:
+        self.config.set("mymemory_key", value)
+        self.translator.mymemory_key = value
+        self.gui_log(f"[INFO] Ключ MyMemory обновлён ({'установлен' if value else 'удалён'}).")
 
     def _on_rebind(self) -> None:
         self.gui_log("[INFO] Нажмите новую клавишу push-to-talk…")

@@ -169,7 +169,7 @@ PyInstaller **не умеет кросс-компилировать**, поэт�
 | Горячая клавиша не срабатывает в игре | Запустите приложение **от имени Администратора**, чтобы низкоуровневый перехват клавиатуры был виден полноэкранной игре. Не назначайте клавишу, которую уже использует игра. |
 | Напарники ничего не слышат | Убедитесь, что вход голосового клиента — **CABLE Output**, а в приложении Output 2 — **CABLE Input**. |
 | `ModuleNotFoundError` / не играет MP3 | Установите `soundfile>=0.12.1` и `miniaudio` (`pip install -r requirements.txt`). |
-| `HTTP 429 Too Many Requests` / «Translation unavailable» | Free endpoints (Google/MyMemory) rate-limit the IP. Wait ~30 s. To raise the quota, register a FREE optional MyMemory key at https://www.mymemory.translated.net/ (no card, ~10 s), then put the key into `config.json` as `"mymemory_key": "ВАШ_КЛЮЧ"` (works without editing code). |
+| `HTTP 429 Too Many Requests` / «Translation unavailable» | Free endpoints (Google/MyMemory) rate-limit the IP. Wait ~30 s (the app does this automatically). To raise the quota, register a FREE MyMemory key at https://www.mymemory.translated.net/ (no card, ~10 s), then paste it into the «🔑 MyMemory ключ» field in the app (or `config.json` as `"mymemory_key"`). |
 | Большая задержка | Говорите короче и выберите `en-US-GuyNeural` / `ChristopherNeural` (самые быстрые). Задержка видна в журнале. |
 
 ---

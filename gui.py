@@ -108,7 +108,7 @@ class TranslatorGUI:
 
         self.root = ctk.CTk()
         self.root.title("Push-to-Talk Voice Translator for Gamers")
-        self.root.geometry("780x720")
+        self.root.geometry("780x770")
         self.root.resizable(False, False)
 
         self._build_header()
@@ -181,6 +181,18 @@ class TranslatorGUI:
             frame, values=voice_values, command=self._on_voice_selected)
         self.voice_menu.set(current_label)
         self.voice_menu.grid(row=row, column=1, padx=14, pady=10, sticky="ew")
+        row += 1
+
+        # --- MyMemory API key (optional, raises the daily quota) ---
+        ctk.CTkLabel(frame, text="🔑  MyMemory ключ (необязательно):",
+                     anchor="w").grid(row=row, column=0, padx=14, pady=10, sticky="w")
+        self.key_entry = ctk.CTkEntry(
+            frame, placeholder_text="Пусто = без ключа (бесплатный лимит)")
+        saved_key = self.config.get("mymemory_key") or ""
+        self.key_entry.insert(0, saved_key)
+        self.key_entry.grid(row=row, column=1, padx=14, pady=10, sticky="ew")
+        self.key_entry.bind("<FocusOut>", lambda e: self._on_key_change())
+        self.key_entry.bind("<Return>", lambda e: self._on_key_change())
         row += 1
 
         # --- Hotkey rebind ---
@@ -258,6 +270,12 @@ class TranslatorGUI:
         cb = self.cb.get("voice")
         if vid and callable(cb):
             cb(vid)
+
+    def _on_key_change(self) -> None:
+        """Persist the optional MyMemory API key from the GUI entry."""
+        cb = self.cb.get("mymemory_key")
+        if callable(cb):
+            cb(self.key_entry.get().strip())
 
     def _on_rebind(self) -> None:
         self.rebind_btn.configure(text="Нажмите клавишу…", state="disabled")
