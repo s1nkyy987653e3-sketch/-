@@ -1,0 +1,51 @@
+name: Build Windows EXE
+
+# Builds a standalone Windows .exe with PyInstaller on a Windows runner and
+# publishes it as a GitHub Release asset. Triggered by push to this branch
+# or manually via workflow_dispatch.
+
+on:
+  push:
+    branches: ["arena/b8fec8d5-repo"]
+  workflow_dispatch:
+
+# Allow the workflow's GITHUB_TOKEN to create releases.
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Build executable (one file, windowed)
+        run: pyinstaller --noconfirm --onefile --windowed --name "VoiceTranslator" --hidden-import speech_recognition --hidden-import deep_translator --hidden-import edge_tts --hidden-import sounddevice --hidden-import soundfile --hidden-import miniaudio --hidden-import customtkinter --hidden-import pynput --hidden-import keyboard --hidden-import numpy --collect-all customtkinter --collect-all sounddevice --collect-all soundfile main.py
+
+      - name: Verify artifact
+        run: Get-ChildItem dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: VoiceTranslator v1.0.0
+          body: |
+            Готовый автономный .exe — Push-to-Talk голосовой переводчик (RU → EN).
+            Запускайте от имени администратора для глобальной клавиши в играх.
+            Не забудьте установить VB-Audio Virtual Cable.
+          files: dist/VoiceTranslator.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

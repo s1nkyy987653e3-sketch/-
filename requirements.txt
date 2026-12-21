@@ -1,0 +1,16 @@
+# Real-Time Push-to-Talk Voice Translator for Gamers
+# Lightweight dependencies only — no local ML models, no CUDA/PyTorch.
+# All speech recognition, translation and TTS use free cloud endpoints.
+
+customtkinter>=5.2.0      # modern dark GUI toolkit (built on Tk)
+sounddevice>=0.4.6       # PortAudio bindings for device enumeration + playback
+soundfile>=0.12.1        # bundled libsndfile (reads MP3 produced by edge-tts)
+SpeechRecognition>=3.10.0  # free Google Web Speech API wrapper (no API key)
+deep-translator>=1.11.0  # GoogleTranslator backend (no API key)
+edge-tts>=6.1.0          # Microsoft Edge online neural voices (no API key)
+keyboard>=0.13.5         # optional global hotkey library (pynput is used by default)
+pynput>=1.7.6            # global low-level keyboard listener (used for hotkeys)
+numpy>=1.24.0            # efficient audio buffer handling
+miniaudio>=1.46.0        # pure-C MP3 decoder fallback (no external ffmpeg needed)
+
+# pyinstaller>=6.0       # ТОЛЬКО для сборки .exe (build_exe.bat) — не нужно для запуска из исходников
