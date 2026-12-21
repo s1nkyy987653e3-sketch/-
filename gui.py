@@ -34,9 +34,9 @@ class ConfigManager:
         "hotkey": "caps_lock",        # pynput key name
         "voice": "en-US-ChristopherNeural",
         "sample_rate": 48000,
-        # Optional free MyMemory API key (raises the daily quota).
-        # Get one at https://www.mymemory.translated.net/ — free, ~10 seconds.
-        "mymemory_key": "",
+        # Optional free MyMemory email (raises the daily quota ~10x).
+        # No registration needed — just enter a valid email in the field below.
+        "mymemory_email": "",
     }
 
     def __init__(self, path: Optional[str] = None) -> None:
@@ -183,13 +183,13 @@ class TranslatorGUI:
         self.voice_menu.grid(row=row, column=1, padx=14, pady=10, sticky="ew")
         row += 1
 
-        # --- MyMemory API key (optional, raises the daily quota) ---
-        ctk.CTkLabel(frame, text="🔑  MyMemory ключ (необязательно):",
+        # --- MyMemory email (optional, raises the daily quota ~10x) ---
+        ctk.CTkLabel(frame, text="📧  Email MyMemory (для большей квоты):",
                      anchor="w").grid(row=row, column=0, padx=14, pady=10, sticky="w")
         self.key_entry = ctk.CTkEntry(
-            frame, placeholder_text="Пусто = без ключа (бесплатный лимит)")
-        saved_key = self.config.get("mymemory_key") or ""
-        self.key_entry.insert(0, saved_key)
+            frame, placeholder_text="user@example.com — необязательно")
+        saved_email = self.config.get("mymemory_email") or ""
+        self.key_entry.insert(0, saved_email)
         self.key_entry.grid(row=row, column=1, padx=14, pady=10, sticky="ew")
         self.key_entry.bind("<FocusOut>", lambda e: self._on_key_change())
         self.key_entry.bind("<Return>", lambda e: self._on_key_change())
@@ -272,8 +272,8 @@ class TranslatorGUI:
             cb(vid)
 
     def _on_key_change(self) -> None:
-        """Persist the optional MyMemory API key from the GUI entry."""
-        cb = self.cb.get("mymemory_key")
+        """Persist the optional MyMemory email from the GUI entry."""
+        cb = self.cb.get("mymemory_email")
         if callable(cb):
             cb(self.key_entry.get().strip())
 

@@ -210,7 +210,7 @@ class App:
         # Audio subsystem + translator.
         self.audio = AudioManager(
             sample_rate=self.config.get("sample_rate", 48000))
-        self.translator = Translator(mymemory_key=self.config.get("mymemory_key"))
+        self.translator = Translator(mymemory_email=self.config.get("mymemory_email"))
 
         # Enumerate devices and apply sensible defaults.
         inputs, outputs = self.audio.list_devices()
@@ -236,7 +236,7 @@ class App:
             callbacks={
                 "device": self._on_device_change,
                 "voice": self._on_voice_change,
-                "mymemory_key": self._on_mymemory_key,
+                "mymemory_email": self._on_mymemory_email,
                 "rebind": self._on_rebind,
                 "toggle": self._on_toggle,
                 "save": self._on_save,
@@ -275,10 +275,10 @@ class App:
     def _on_voice_change(self, voice_id: str) -> None:
         self.config.set("voice", voice_id)
 
-    def _on_mymemory_key(self, value) -> None:
-        self.config.set("mymemory_key", value)
-        self.translator.mymemory_key = value
-        self.gui_log(f"[INFO] Ключ MyMemory обновлён ({'установлен' if value else 'удалён'}).")
+    def _on_mymemory_email(self, value) -> None:
+        self.config.set("mymemory_email", value)
+        self.translator.mymemory_email = value
+        self.gui_log(f"[INFO] Email MyMemory обновлён ({'установлен' if value else 'удалён'}).")
 
     def _on_rebind(self) -> None:
         self.gui_log("[INFO] Нажмите новую клавишу push-to-talk…")

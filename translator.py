@@ -50,7 +50,7 @@ class Translator:
     """Wraps STT + translation + TTS into a single reusable object."""
 
     def __init__(self, source_lang: str = "ru-RU", target_lang: str = "en",
-                 mymemory_key: Optional[str] = None) -> None:
+                 mymemory_email: Optional[str] = None) -> None:
         self.source_lang = source_lang
 
         # SpeechRecognition recognizer. A modest energy threshold avoids
@@ -73,9 +73,10 @@ class Translator:
         # validator rejects ISO codes, so we talk to the REST API directly).
         self._target_lang = target_lang
 
-        # Optional free MyMemory API key (raises the daily quota). Register at
-        # https://www.mymemory.translated.net/ for a key in ~10 seconds — free.
-        self.mymemory_key = (mymemory_key or "").strip() or None
+        # Optional free MyMemory email (raises the daily quota ~10x). No
+        # registration needed — just pass a valid email via the `de` parameter
+        # (it identifies the caller, not a private TM key). Free, ~10 seconds.
+        self.mymemory_email = (mymemory_email or "").strip() or None
 
         # Per-backend cooldown timestamps: if a backend returns HTTP 429 we
         # stop hammering it for a while (refilled over time).
@@ -125,9 +126,9 @@ class Translator:
         Uses plain ISO language codes (ru|en) and the stdlib only, so it has no
         validator or bundled dependency that can crash on startup.
         """
-        params = {"q": text, "langpair": f"ru|{self._target_lang}"}
-        if self.mymemory_key:
-            params["key"] = self.mymemory_key
+        params = {"q": text[:500], "langpair": f"ru|{self._target_lang}"}
+        if self.mymemory_email:
+            params["de"] = self.mymemory_email
         url = (
             "https://api.mymemory.translated.net/get?"
             + urllib.parse.urlencode(params)
@@ -214,7 +215,7 @@ class Translator:
 
         raise RuntimeError(
             "Translation unavailable (all free backends rate-limited/down). "
-            "Wait ~30 s, or register a free MyMemory key in config.json to raise the quota."
+            "Wait ~30 s, or enter your email in the MyMemory field to raise the daily quota (~50k chars)."
         )
 
     # ------------------------------------------------------------------

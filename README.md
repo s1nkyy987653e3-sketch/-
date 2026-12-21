@@ -23,10 +23,10 @@
 - **Перевод Русский → Английский**:
   - STT: `SpeechRecognition` → Google Web Speech API (`ru-RU`)
   - Перевод: `deep-translator` → Google Translator (при получении `429 TooManyRequests`
-    автоматически переключается на бесплатный MyMemory REST API — оба без ключей API).
+    автоматически переключается на бесплатный MyMemory REST API — оба без ключей).
     При частых запросах Google/MyMemory временно «отдыхают» (cooldown ~30 с),
-    чтобы избежать постоянных 429. Опционально можно добавить бесплатный API-ключ
-    MyMemory в `config.json` — он поднимает дневную квоту (см. раздел ниже).
+    чтобы избежать постоянных 429. Опционально можно указать email MyMemory в поле
+    приложения — это поднимает дневную квоту ~10 раз (см. раздел ниже).
   - TTS: `edge-tts` → нейроголос Microsoft Edge (`en-US-ChristopherNeural`,
     `GuyNeural`, `JennyNeural`, …)
 - **Двойная маршрутизация звука** — английская речь одновременно воспроизводится
@@ -169,7 +169,7 @@ PyInstaller **не умеет кросс-компилировать**, поэт�
 | Горячая клавиша не срабатывает в игре | Запустите приложение **от имени Администратора**, чтобы низкоуровневый перехват клавиатуры был виден полноэкранной игре. Не назначайте клавишу, которую уже использует игра. |
 | Напарники ничего не слышат | Убедитесь, что вход голосового клиента — **CABLE Output**, а в приложении Output 2 — **CABLE Input**. |
 | `ModuleNotFoundError` / не играет MP3 | Установите `soundfile>=0.12.1` и `miniaudio` (`pip install -r requirements.txt`). |
-| `HTTP 429 Too Many Requests` / «Translation unavailable» | Free endpoints (Google/MyMemory) rate-limit the IP. Wait ~30 s (the app does this automatically). To raise the quota, register a FREE MyMemory key at https://www.mymemory.translated.net/ (no card, ~10 s), then paste it into the «🔑 MyMemory ключ» field in the app (or `config.json` as `"mymemory_key"`). |
+| `HTTP 429 Too Many Requests` / «Translation unavailable» | Free endpoints (Google/MyMemory) rate-limit the IP. Wait ~30 s (the app does this automatically). To raise the quota ~10×, paste your **email** into the «📧 Email MyMemory» field in the app (or `config.json` as `"mymemory_email"`) — no registration and no key needed, just a valid email (~50 000 chars/day vs ~5 000 anonymously). The real API endpoint is https://api.mymemory.translated.net/get — there is no separate registration page. |
 | Большая задержка | Говорите короче и выберите `en-US-GuyNeural` / `ChristopherNeural` (самые быстрые). Задержка видна в журнале. |
 
 ---
