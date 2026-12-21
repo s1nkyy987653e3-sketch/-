@@ -9,7 +9,9 @@ The cloud "pipeline" used by the Push-to-Talk Voice Translator:
 * STT  : free Google Web Speech API via the `SpeechRecognition` library
          (recognize_google, language="ru-RU"). No API key required.
 * TRANSLATE : free Google Translate via `deep-translator`
-         (GoogleTranslator, ru -> en). No API key required.
+         (GoogleTranslator, ru -> en). If Google rate-limits the request
+         (HTTP 429), it falls back to the free, key-less MyMemory REST API
+         (plain stdlib HTTP — no bundled validator that can fail at startup).
 * TTS  : Microsoft Edge online neural voices via `edge-tts`
          (e.g. en-US-ChristopherNeural). No API key required.
 
@@ -21,14 +23,17 @@ instead of crashing the app.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import threading
 import time
+import urllib.parse
+import urllib.request
 from typing import Dict
 
 import edge_tts
 import speech_recognition as sr
-from deep_translator import GoogleTranslator, MyMemoryTranslator
+from deep_translator import GoogleTranslator
 
 logger = logging.getLogger(__name__)
 
@@ -53,17 +58,19 @@ class Translator:
         self.recognizer.energy_threshold = 300
         self.recognizer.dynamic_energy_threshold = True
 
-        # Translation backends. GoogleTranslator is the primary (spec backend,
-        # best quality); MyMemory is a free, key-less fallback because Google's
-        # unofficial endpoint is aggressively rate-limited (HTTP 429).
+        # Primary translation backend (spec). Google's unofficial endpoint is
+        # aggressively rate-limited (HTTP 429), so we keep a free, key-less
+        # MyMemory HTTP fallback (see _translate_mymemory).
         self.gt = GoogleTranslator(source="ru", target=target_lang)
-        self.mt = MyMemoryTranslator(source="ru", target=target_lang)
 
         # Throttle consecutive translate calls to respect Google's ~5 req/s cap.
         self._lock = threading.Lock()
         self._last_call_ts = 0.0
         self._min_gap = 1.2
         self.last_backend = "google"
+        # ISO codes for the fallback HTTP endpoint (deep-translator's MyMemory
+        # validator rejects ISO codes, so we talk to the REST API directly).
+        self._target_lang = target_lang
 
     # ------------------------------------------------------------------
     # STT
@@ -91,14 +98,34 @@ class Translator:
                 time.sleep(wait)
             self._last_call_ts = time.monotonic()
 
+    def _translate_mymemory(self, text: str) -> str:
+        """
+        Free, key-less fallback translation via the MyMemory REST API.
+        Uses plain ISO language codes (ru|en) and the stdlib only, so it has no
+        validator or bundled dependency that can crash on startup.
+        """
+        url = (
+            "https://api.mymemory.translated.net/get?"
+            + urllib.parse.urlencode({"q": text, "langpair": f"ru|{self._target_lang}"})
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "VoiceTranslator/1.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if data.get("responseStatus") not in (200, "200"):
+            raise RuntimeError(f"MyMemory error: {data}")
+        translated = (data.get("responseData") or {}).get("translatedText", "")
+        if not translated:
+            raise RuntimeError("MyMemory returned empty translation")
+        return translated
+
     def translate(self, text: str) -> str:
         """
-        Translate Russian text to English.
+        Translate Russian text to the target language.
 
         Uses GoogleTranslator first (spec backend). If Google rate-limits the
-        request (HTTP 429 "TooManyRequests"), it transparently falls back to
-        MyMemory — both are free and need no API key. Returns the backend used
-        via ``self.last_backend`` ("google" / "mymemory").
+        request (HTTP 429 "TooManyRequests") or otherwise fails, it transparently
+        falls back to the free MyMemory REST API. Returns the backend used via
+        ``self.last_backend`` ("google" / "mymemory").
         """
         if not text:
             return ""
@@ -116,9 +143,9 @@ class Translator:
             else:
                 logger.warning("Google translate error: %s", exc)
 
-        # 2) Fallback: MyMemory (free, no key).
+        # 2) Fallback: MyMemory REST API (free, no key, stdlib only).
         try:
-            out = self.mt.translate(text)
+            out = self._translate_mymemory(text)
             self.last_backend = "mymemory"
             logger.info("Translation served by MyMemory fallback.")
             return out
