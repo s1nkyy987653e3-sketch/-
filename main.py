@@ -327,9 +327,9 @@ class App:
             ru_text = self.translator.speech_to_text(audio_data)
             self.gui_log(f"RU: {ru_text}")
 
-            # 3) Translate RU -> EN.
+            # 3) Translate RU -> EN (Google, with MyMemory fallback on 429).
             en_text = self.translator.translate(ru_text)
-            self.gui_log(f"EN: {en_text}")
+            self.gui_log(f"EN ({self.translator.last_backend}): {en_text}")
 
             # 4) Text-to-speech (English MP3).
             mp3 = self.translator.synthesize(en_text, self.config.get("voice"))

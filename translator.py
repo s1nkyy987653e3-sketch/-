@@ -22,11 +22,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
+import time
 from typing import Dict
 
 import edge_tts
 import speech_recognition as sr
-from deep_translator import GoogleTranslator
+from deep_translator import GoogleTranslator, MyMemoryTranslator
 
 logger = logging.getLogger(__name__)
 
@@ -51,8 +53,17 @@ class Translator:
         self.recognizer.energy_threshold = 300
         self.recognizer.dynamic_energy_threshold = True
 
-        # deep-translator uses plain ISO-639 codes.
-        self.translator = GoogleTranslator(source="ru", target=target_lang)
+        # Translation backends. GoogleTranslator is the primary (spec backend,
+        # best quality); MyMemory is a free, key-less fallback because Google's
+        # unofficial endpoint is aggressively rate-limited (HTTP 429).
+        self.gt = GoogleTranslator(source="ru", target=target_lang)
+        self.mt = MyMemoryTranslator(source="ru", target=target_lang)
+
+        # Throttle consecutive translate calls to respect Google's ~5 req/s cap.
+        self._lock = threading.Lock()
+        self._last_call_ts = 0.0
+        self._min_gap = 1.2
+        self.last_backend = "google"
 
     # ------------------------------------------------------------------
     # STT
@@ -72,11 +83,48 @@ class Translator:
     # ------------------------------------------------------------------
     # Translation
     # ------------------------------------------------------------------
+    def _throttle(self) -> None:
+        """Ensure a minimum gap between translate calls (avoids 429s)."""
+        with self._lock:
+            wait = self._min_gap - (time.monotonic() - self._last_call_ts)
+            if wait > 0:
+                time.sleep(wait)
+            self._last_call_ts = time.monotonic()
+
     def translate(self, text: str) -> str:
-        """Translate Russian text to English. Empty input -> empty output."""
+        """
+        Translate Russian text to English.
+
+        Uses GoogleTranslator first (spec backend). If Google rate-limits the
+        request (HTTP 429 "TooManyRequests"), it transparently falls back to
+        MyMemory — both are free and need no API key. Returns the backend used
+        via ``self.last_backend`` ("google" / "mymemory").
+        """
         if not text:
             return ""
-        return self.translator.translate(text)
+        self._throttle()
+
+        # 1) Primary: GoogleTranslator.
+        try:
+            out = self.gt.translate(text)
+            self.last_backend = "google"
+            return out
+        except Exception as exc:
+            if "TooManyRequests" in str(exc):
+                logger.warning("Google translate rate-limited; using fallback. %s", exc)
+                time.sleep(0.5)
+            else:
+                logger.warning("Google translate error: %s", exc)
+
+        # 2) Fallback: MyMemory (free, no key).
+        try:
+            out = self.mt.translate(text)
+            self.last_backend = "mymemory"
+            logger.info("Translation served by MyMemory fallback.")
+            return out
+        except Exception as exc:
+            logger.error("MyMemory fallback also failed: %s", exc)
+            raise
 
     # ------------------------------------------------------------------
     # TTS (edge-tts, async)

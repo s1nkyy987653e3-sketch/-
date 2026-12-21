@@ -22,7 +22,8 @@
   DirectX-игра.
 - **Перевод Русский → Английский**:
   - STT: `SpeechRecognition` → Google Web Speech API (`ru-RU`)
-  - Перевод: `deep-translator` → Google Translator
+  - Перевод: `deep-translator` → Google Translator (при получении `429 TooManyRequests`
+    автоматически переключается на бесплатный MyMemory — оба без ключей API)
   - TTS: `edge-tts` → нейроголос Microsoft Edge (`en-US-ChristopherNeural`,
     `GuyNeural`, `JennyNeural`, …)
 - **Двойная маршрутизация звука** — английская речь одновременно воспроизводится
