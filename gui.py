@@ -108,7 +108,7 @@ class TranslatorGUI:
 
         self.root = ctk.CTk()
         self.root.title("Push-to-Talk Voice Translator for Gamers")
-        self.root.geometry("780x770")
+        self.root.geometry("780x880")
         self.root.resizable(False, False)
 
         self._build_header()
@@ -193,6 +193,15 @@ class TranslatorGUI:
         self.key_entry.grid(row=row, column=1, padx=14, pady=10, sticky="ew")
         self.key_entry.bind("<FocusOut>", lambda e: self._on_key_change())
         self.key_entry.bind("<Return>", lambda e: self._on_key_change())
+        row += 1
+
+        # --- Auto (no-keypress) dialogue mode ---
+        self.auto_btn = ctk.CTkButton(
+            frame, text="🎙  Включить авто-режим (без клавиш)", height=36,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=self._on_auto_toggle)
+        self.auto_btn.grid(row=row, column=0, columnspan=2,
+                            padx=14, pady=6, sticky="ew")
         row += 1
 
         # --- Hotkey rebind ---
@@ -288,6 +297,11 @@ class TranslatorGUI:
         if callable(cb):
             cb()
 
+    def _on_auto_toggle(self) -> None:
+        cb = self.cb.get("auto_mode")
+        if callable(cb):
+            cb()
+
     # ------------------------------------------------------------------
     # State update methods (always marshalled onto the Tk loop)
     # ------------------------------------------------------------------
@@ -311,6 +325,17 @@ class TranslatorGUI:
                 self.status_pill.configure(
                     text="● СЛУШАЮ" if self._running else "● СТОП",
                     text_color="#33dd55" if self._running else "#ff5555")
+        self.root.after(0, _u)
+
+    def set_auto(self, active: bool) -> None:
+        def _u():
+            if active:
+                self.auto_btn.configure(
+                    text="⏹  Отключить авто-режим", fg_color="#aa3333")
+            else:
+                self.auto_btn.configure(
+                    text="🎙  Включить авто-режим (без клавиш)",
+                    fg_color=["#3a7ebf", "#1f538d"])
         self.root.after(0, _u)
 
     def set_running(self, running: bool) -> None:

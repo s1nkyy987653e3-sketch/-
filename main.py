@@ -143,6 +143,7 @@ class HotkeyManager:
         self._held = False            # guards against auto-repeat
         self._rebinding = False       # capture-next-key mode
         self._lock = threading.Lock()
+        self._auto_release_timer = None  # watchdog: resets if release is lost
 
         self.listener = pkb.Listener(
             on_press=self._handle_press,
@@ -170,11 +171,13 @@ class HotkeyManager:
 
     # -- internal callbacks -------------------------------------------
     def _handle_press(self, key) -> None:
+        cb = None
         with self._lock:
             if self._rebinding:
                 self._rebinding = False
                 self._target = key
                 self._held = False
+                self._cancel_auto_release()
                 if self.on_hotkey_changed:
                     self.on_hotkey_changed(key_to_str(key))
                 return
@@ -184,6 +187,7 @@ class HotkeyManager:
                 return
             if key == target:
                 self._held = True
+                self._arm_auto_release()
                 # Release the lock before invoking user callback.
                 cb = self.on_press
         if cb:
@@ -193,7 +197,37 @@ class HotkeyManager:
         with self._lock:
             if self._held and key == self._target:
                 self._held = False
+                self._cancel_auto_release()
                 cb = self.on_release
+            else:
+                cb = None
+        if cb:
+            cb()
+
+    def _arm_auto_release(self) -> None:
+        """Safety net: if the release is ever lost (focus shift, dropped
+        event, full-screen focus), auto-release after a timeout so the key
+        stays usable instead of being stuck ``_held`` forever."""
+        self._cancel_auto_release()
+        self._auto_release_timer = threading.Timer(15.0, self._auto_release_reset)
+        self._auto_release_timer.daemon = True
+        self._auto_release_timer.start()
+
+    def _cancel_auto_release(self) -> None:
+        t = getattr(self, "_auto_release_timer", None)
+        if t is not None:
+            try:
+                t.cancel()
+            except Exception:
+                pass
+            self._auto_release_timer = None
+
+    def _auto_release_reset(self) -> None:
+        with self._lock:
+            if not self._held:
+                return
+            self._held = False
+            cb = self.on_release
         if cb:
             cb()
 
@@ -204,8 +238,10 @@ class HotkeyManager:
 class App:
     def __init__(self) -> None:
         self.running = False
+        self.auto_mode = False
         self._pending_logs: List[str] = []  # flushed once the GUI exists
         self.config = ConfigManager()
+        self.config.data["auto_mode"] = self.config.get("auto_mode", False)
 
         # Audio subsystem + translator.
         self.audio = AudioManager(
@@ -237,6 +273,7 @@ class App:
                 "device": self._on_device_change,
                 "voice": self._on_voice_change,
                 "mymemory_email": self._on_mymemory_email,
+                "auto_mode": self._on_auto_toggle,
                 "rebind": self._on_rebind,
                 "toggle": self._on_toggle,
                 "save": self._on_save,
@@ -295,13 +332,51 @@ class App:
         if self.running:
             self.gui_log("[INFO] Мониторинг активен. Зажмите клавишу, чтобы говорить.")
         else:
+            # Stopping the app is a hard stop: kill auto-capture + recorder.
+            if self.auto_mode:
+                self._on_auto_toggle()  # reverses auto-mode
+            self.audio.stop_recording()
+            self.gui.set_recording(False)
             self.gui_log("[INFO] Мониторинг остановлен.")
 
     def _on_save(self) -> None:
+        # Persist the auto-mode preference too.
+        self.config.set("auto_mode", self.auto_mode)
         self.config.save()
+        try:
+            self.audio.stop_auto_capture()
+        except Exception:
+            pass
+
+    # -- auto (no-keypress) dialogue mode -----------------------------
+    def _on_auto_toggle(self) -> None:
+        self.auto_mode = not self.auto_mode
+        if self.auto_mode:
+            # Stop the wave/record stream, then arm the continuous detector.
+            self.audio.stop_recording()
+            self.audio.start_auto_capture(
+                device=self.config.get("input_device"),
+                on_utterance=self._on_auto_utterance,
+            )
+            self.gui.set_auto(True)
+            self.gui.set_recording(True)
+            self.gui_log("[INFO] Авто-режим включён. Просто говорите — приложение выделит речь и переведёт её.")
+        else:
+            self.audio.stop_auto_capture()
+            self.gui.set_auto(False)
+            self.gui.set_recording(False)
+            self.gui_log("[INFO] Авто-режим выключен. Используйте клавишу push-to-talk.")
+
+    def _on_auto_utterance(self, raw: bytes) -> None:
+        # Process the speech turn in a worker thread (GUI never freezes).
+        threading.Thread(target=self._pipeline, args=(raw,),
+                         daemon=True).start()
 
     # -- hotkey handlers ---------------------------------------------
     def _on_ptt_down(self) -> None:
+        if self.auto_mode:
+            self.gui_log("[INFO] Авто-режим активен — просто говорите.")
+            return
         if not self.running:
             return
         try:
@@ -311,10 +386,15 @@ class App:
             self.gui_log(f"[ОШИБКА] Не удалось запустить микрофон: {exc}")
 
     def _on_ptt_up(self) -> None:
+        if self.auto_mode:
+            return
         if not self.running:
+            # Ignore stale releases so a stray release never runs the pipeline.
             return
         self.gui.set_recording(False)
         raw = self.audio.stop_recording()
+        if not raw:
+            return
         # Process in a worker thread so the GUI never freezes.
         threading.Thread(target=self._pipeline, args=(raw,),
                          daemon=True).start()
@@ -345,11 +425,23 @@ class App:
 
             # 5) Decode + play to headphones AND virtual cable together.
             pcm, rate = self.audio.decode_mp3(mp3)
-            self.audio.play(
-                pcm, rate,
-                [self.config.get("output_device_1"),
-                 self.config.get("output_device_2")],
-            )
+            out1 = self.config.get("output_device_1")
+            out2 = self.config.get("output_device_2")
+            threads = self.audio.play(pcm, rate, [out1, out2])
+
+            def _name(idx):
+                if idx is None:
+                    return "—"
+                for i, n in self.output_devices:
+                    if i == idx:
+                        return n
+                return f"#{idx}"
+
+            targets = [n for n in (_name(out1), _name(out2)) if n != "—"]
+            if targets:
+                self.gui_log(f"[OK] Звук идёт в: {', '.join(targets)}")
+            else:
+                self.gui_log("[ВНИМАНИЕ] Ни одно выходное устройство не выбрано — звук не играет.")
 
             dt_ms = (time.perf_counter() - t0) * 1000
             self.gui_log(f"[OK] Задержка конвейера: {dt_ms:.0f} мс")

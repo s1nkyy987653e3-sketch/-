@@ -67,7 +67,7 @@ class Translator:
         # Throttle consecutive translate calls to respect Google's ~5 req/s cap.
         self._lock = threading.Lock()
         self._last_call_ts = 0.0
-        self._min_gap = 1.2
+        self._min_gap = 0.8
         self.last_backend = "google"
         # ISO codes for the fallback HTTP endpoint (deep-translator's MyMemory
         # validator rejects ISO codes, so we talk to the REST API directly).
@@ -81,7 +81,7 @@ class Translator:
         # Per-backend cooldown timestamps: if a backend returns HTTP 429 we
         # stop hammering it for a while (refilled over time).
         self._cooldown: Dict[str, float] = {"google": 0.0, "mymemory": 0.0}
-        self._cooldown_sec = 30.0
+        self._cooldown_sec = 20.0
 
     # ------------------------------------------------------------------
     # STT
@@ -146,51 +146,42 @@ class Translator:
             raise RuntimeError("MyMemory returned empty translation")
         return translated
 
-    def _try_google(self, text: str, attempts: int = 2) -> Optional[str]:
-        for i in range(attempts):
-            try:
-                out = self.gt.translate(text)
-                self.last_backend = "google"
-                return out
-            except Exception as exc:
-                if self._is_rate_limited(exc):
-                    logger.warning("Google: 429 rate-limited (attempt %d/%d).",
-                                   i + 1, attempts)
-                    self._start_cooldown("google")
-                else:
-                    logger.warning("Google translate error (attempt %d/%d): %s",
-                                   i + 1, attempts, exc)
-                if i < attempts - 1:
-                    time.sleep(1.5 * (i + 1))
-        return None
+    def _try_google(self, text: str) -> Optional[str]:
+        # Single attempt, no sleeps: low latency. Cooldown handles repeats.
+        try:
+            out = self.gt.translate(text)
+            self.last_backend = "google"
+            return out
+        except Exception as exc:
+            if self._is_rate_limited(exc):
+                logger.warning("Google: 429 rate-limited — falling back.")
+                self._start_cooldown("google")
+            else:
+                logger.warning("Google translate error: %s", exc)
+            return None
 
-    def _try_mymemory(self, text: str, attempts: int = 2) -> Optional[str]:
-        for i in range(attempts):
-            try:
-                out = self._translate_mymemory(text)
-                self.last_backend = "mymemory"
-                return out
-            except Exception as exc:
-                if self._is_rate_limited(exc):
-                    logger.warning("MyMemory: 429 rate-limited (attempt %d/%d).",
-                                   i + 1, attempts)
-                    self._start_cooldown("mymemory")
-                else:
-                    logger.warning("MyMemory error (attempt %d/%d): %s",
-                                   i + 1, attempts, exc)
-                if i < attempts - 1:
-                    time.sleep(1.5 * (i + 1))
-        return None
+    def _try_mymemory(self, text: str) -> Optional[str]:
+        try:
+            out = self._translate_mymemory(text)
+            self.last_backend = "mymemory"
+            return out
+        except Exception as exc:
+            if self._is_rate_limited(exc):
+                logger.warning("MyMemory: 429 rate-limited.")
+                self._start_cooldown("mymemory")
+            else:
+                logger.warning("MyMemory error: %s", exc)
+            return None
 
     def translate(self, text: str) -> str:
         """
         Translate Russian text to the target language.
 
         Order of attempts:
-          1) GoogleTranslator (spec backend) — up to 2 attempts, with a cooldown
-             so we don't keep hammering it while it is rate-limiting us.
-          2) Free MyMemory REST API — up to 2 attempts (uses the optional API key
-             if configured, which raises the daily quota).
+          1) GoogleTranslator (spec backend) — single attempt, skipped during
+             cooldown so we don't keep hammering it while rate-limited.
+          2) Free MyMemory REST API — single attempt (uses the optional email
+             parameter to raise the daily quota).
 
         Returns the translated text; ``self.last_backend`` says which backend
         served it ("google" / "mymemory").

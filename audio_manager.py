@@ -29,7 +29,8 @@ from __future__ import annotations
 import io
 import logging
 import threading
-from typing import List, Optional, Tuple
+import time
+from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 import sounddevice as sd
@@ -57,6 +58,15 @@ class AudioManager:
         self._stream = None
         self._recording = False
         self._buffer: List[bytes] = []
+
+        # --- Auto (no-keypress) dialogue mode ---
+        self._auto_stop = threading.Event()
+        self._auto_on_utterance: Optional[Callable[[bytes], None]] = None
+        self._auto_thread: Optional[threading.Thread] = None
+        self._auto_device: Optional[int] = None
+        self._auto_silence_ms = 900
+        self._auto_max_sec = 8.0
+        self._auto_speech_threshold = SILENCE_THRESHOLD
 
     # ------------------------------------------------------------------
     # Device enumeration
@@ -101,14 +111,26 @@ class AudioManager:
         """
         Open a raw input stream and start filling the in-memory buffer.
 
+        Idempotent & defensive: if the previous stream/thread is still active,
+        it is cleanly stopped first so a stale stream can never wedge the key.
+
         Raises on failure (e.g. device busy / unavailable) so the caller can
         show a friendly error instead of crashing.
         """
+        # Defensive: clean up any half-started / stale stream first.
         with self._lock:
-            if self._recording:
-                return
+            if self._stream is not None:
+                try:
+                    self._stream.stop()
+                except Exception:
+                    pass
+                try:
+                    self._stream.close()
+                except Exception:
+                    pass
+                self._stream = None
+            self._recording = False
             self._buffer = []
-            self._recording = True
 
         try:
             self._stream = sd.RawInputStream(
@@ -118,12 +140,16 @@ class AudioManager:
                 dtype=self.dtype,
                 callback=self._record_callback,
             )
+            # Mark recording=True BEFORE start so the callback can append.
+            with self._lock:
+                self._recording = True
             self._stream.start()
             logger.info("Recording started on device %s @ %d Hz",
                         device, self.sample_rate)
         except Exception as exc:
             with self._lock:
                 self._recording = False
+                self._stream = None
             logger.error("Failed to start recording: %s", exc)
             raise
 
@@ -158,6 +184,113 @@ class AudioManager:
         data = b"".join(self._buffer)
         self._buffer = []
         return data
+
+
+    # ------------------------------------------------------------------
+    # Auto (no-keypress) dialogue mode
+    # ------------------------------------------------------------------
+    def start_auto_capture(self, device: Optional[int],
+                           on_utterance: Callable[[bytes], None],
+                           silence_ms: int = 900,
+                           max_sec: float = 8.0,
+                           speech_threshold: Optional[int] = None) -> None:
+        """
+        Start continuous speech-detection capture.
+
+        A daemon thread reads ~100 ms frames, groups frames into utterances
+        when the peak amplitude exceeds ``speech_threshold``, and invokes
+        ``on_utterance(pcm_bytes)`` once a turn ends (silence >= silence_ms, or
+        ``max_sec`` of continuous speech). The mic keeps running between turns.
+        """
+        self.stop_auto_capture()  # clear any previous run
+        self._auto_stop.clear()
+        self._auto_on_utterance = on_utterance
+        self._auto_device = device
+        self._auto_silence_ms = silence_ms
+        self._auto_max_sec = max_sec
+        self._auto_speech_threshold = speech_threshold or self._auto_speech_threshold
+        self._auto_thread = threading.Thread(
+            target=self._auto_loop, name="auto-capture", daemon=True)
+        self._auto_thread.start()
+        logger.info("Auto-capture started (device=%s)", device)
+
+    def stop_auto_capture(self) -> None:
+        """Stop auto-capture and wait briefly for the thread to exit."""
+        self._auto_stop.set()
+        self._auto_on_utterance = None
+        self._auto_device = None
+        t = self._auto_thread
+        self._auto_thread = None
+        if t is not None:
+            t.join(timeout=2.0)
+
+    def _auto_loop(self) -> None:
+        fs = self.sample_rate
+        frame_ms = 100
+        frame_len = int(fs * frame_ms / 1000)
+        stop = self._auto_stop
+        try:
+            stream = sd.RawInputStream(
+                samplerate=fs, device=self._auto_device, channels=self.channels,
+                dtype=self.dtype, blocksize=frame_len)
+            stream.start()
+        except Exception as exc:
+            logger.error("Auto-capture failed to start stream: %s", exc)
+            return
+        speech_buffer = bytearray()
+        last_speech_ts = None
+        start_ts = None
+        in_speech = False
+        try:
+            while not stop.is_set():
+                try:
+                    data, overflowed = stream.read(frame_len)
+                except Exception:
+                    break
+                if overflowed:
+                    continue
+                pcm = bytes(data)
+                if not pcm:
+                    continue
+                arr = np.frombuffer(pcm, dtype=np.int16)
+                peak = int(np.max(np.abs(arr))) if arr.size else 0
+                is_speech = peak >= self._auto_speech_threshold
+                if is_speech:
+                    if not in_speech:
+                        in_speech = True
+                        start_ts = time.monotonic()
+                    last_speech_ts = time.monotonic()
+                    speech_buffer += pcm
+                elif in_speech:
+                    speech_buffer += pcm
+                    over_silence = last_speech_ts is None or (
+                        time.monotonic() - last_speech_ts) >= (self._auto_silence_ms / 1000.0)
+                    over_max = start_ts is not None and (
+                        time.monotonic() - start_ts) >= self._auto_max_sec
+                    if over_silence or over_max:
+                        self._fire_utterance(bytes(speech_buffer))
+                        speech_buffer = bytearray()
+                        in_speech = False
+                        last_speech_ts = None
+                        start_ts = None
+        finally:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                pass
+        # Flush a turn that was cut short by stopping.
+        if in_speech and speech_buffer:
+            self._fire_utterance(bytes(speech_buffer))
+
+    def _fire_utterance(self, pcm: bytes) -> None:
+        cb = self._auto_on_utterance
+        if cb is None:
+            return
+        try:
+            cb(pcm)
+        except Exception as exc:
+            logger.error("Auto-capture utterance callback error: %s", exc)
 
     @staticmethod
     def get_max_amplitude(raw_bytes: bytes) -> int:
@@ -208,10 +341,18 @@ class AudioManager:
         so audio is delivered to headphones and the virtual cable at the same
         time. Returns the list of started threads.
         """
+        targets = [d for d in devices if d is not None]
+        if not targets:
+            logger.warning("No output devices configured — nothing to play.")
+            return []
+        # Supersede any in-flight playback on the same host (avoids stale
+        # overlapping audio, e.g. between back-to-back turns).
+        try:
+            sd.stop()
+        except Exception:
+            pass
         threads: List[threading.Thread] = []
-        for dev in devices:
-            if dev is None:
-                continue
+        for dev in targets:
             t = threading.Thread(
                 target=self._play_one,
                 args=(pcm_int16, samplerate, dev),
