@@ -239,6 +239,8 @@ class App:
     def __init__(self) -> None:
         self.running = False
         self.auto_mode = False
+        self.subtitle_mode = False
+        self._subtitle_busy = False
         self._pending_logs: List[str] = []  # flushed once the GUI exists
         self.config = ConfigManager()
         self.config.data["auto_mode"] = self.config.get("auto_mode", False)
@@ -274,6 +276,8 @@ class App:
                 "voice": self._on_voice_change,
                 "mymemory_email": self._on_mymemory_email,
                 "auto_mode": self._on_auto_toggle,
+                "subtitle_mode": self._on_subtitle_toggle,
+                "subtitle_lang": self._on_subtitle_lang,
                 "monitor": self._on_monitor_toggle,
                 "rebind": self._on_rebind,
                 "toggle": self._on_toggle,
@@ -338,6 +342,8 @@ class App:
             self.gui_log("[INFO] Мониторинг активен. Зажмите клавишу, чтобы говорить.")
         else:
             # Stopping the app is a hard stop: kill auto-capture + recorder.
+            if self.subtitle_mode:
+                self._on_subtitle_toggle()  # reverses subtitle mode
             if self.auto_mode:
                 self._on_auto_toggle()  # reverses auto-mode
             self.audio.stop_recording()
@@ -346,8 +352,10 @@ class App:
             self.gui_log("[INFO] Мониторинг остановлен.")
 
     def _on_save(self) -> None:
-        # Persist the auto-mode preference too.
+        # Persist the auto-mode / subtitle preferences too.
         self.config.set("auto_mode", self.auto_mode)
+        self.config.set("subtitle_mode", self.subtitle_mode)
+        self.config.set("subtitle_lang", self.config.get("subtitle_lang", "auto"))
         self.config.save()
         try:
             self.audio.stop_auto_capture()
@@ -380,10 +388,78 @@ class App:
         threading.Thread(target=self._pipeline, args=(raw,),
                          daemon=True).start()
 
+    # -- subtitles (EN/ES -> RU overlay) ------------------------------
+    def _on_subtitle_lang(self, code: str) -> None:
+        self.config.set("subtitle_lang", code)
+        self.gui_log(f"[INFO] Язык источника субтитров: {code}")
+
+    def _on_subtitle_toggle(self) -> None:
+        self.subtitle_mode = not self.subtitle_mode
+        if self.subtitle_mode:
+            # Turn off the regular auto-dialogue mode if active.
+            if self.auto_mode:
+                self._on_auto_toggle()  # reverse auto-mode
+            self.audio.stop_recording()
+            self.audio.start_auto_capture(
+                device=self.config.get("input_device"),
+                on_utterance=self._on_subtitle_utterance,
+            )
+            self.gui.set_subtitle_mode(True)
+            self.gui.set_recording(True)
+            self.gui_log("[INFO] Субтитры включены. Просто говорите (EN/ES) — субтитры на экране поверх всех окон.")
+        else:
+            self.audio.stop_auto_capture()
+            self.gui.set_subtitle_mode(False)
+            self.gui.set_recording(False)
+            self.gui.clear_subtitle()
+            self.gui_log("[INFO] Субтитры выключены.")
+
+    def _on_subtitle_utterance(self, raw: bytes) -> None:
+        # Drop the turn if a pipeline is already in flight (don't pile up).
+        if self._subtitle_busy:
+            return
+        self._subtitle_busy = True
+        threading.Thread(
+            target=self._subtitle_pipeline, args=(raw,), daemon=True
+        ).start()
+
+    def _subtitle_pipeline(self, raw: bytes) -> None:
+        try:
+            if self.audio.get_max_amplitude(raw) < SILENCE_THRESHOLD:
+                return
+            lang = self.config.get("subtitle_lang", "auto")
+            candidates = ([("en", "en-US"), ("es", "es-ES")] if lang == "auto"
+                          else [("en", "en-US")] if lang == "en"
+                          else [("es", "es-ES")])
+            audio_data = sr.AudioData(raw, self.audio.sample_rate, 2)
+            chosen = None
+            for code, speech_lang in candidates:
+                try:
+                    text = self.translator.speech_to_text_lang(audio_data, speech_lang)
+                    if text and text.strip():
+                        chosen = (code, text.strip())
+                        break
+                except sr.UnknownValueError:
+                    continue
+            if chosen is None:
+                self.gui_log("[INFO] Субтитры: речь не распознана.")
+                return
+            code, heard_text = chosen
+            ru_text = self.translator.translate_to(heard_text, code, "ru")
+            source_label = "EN" if code == "en" else "ES"
+            self.gui.show_subtitle(ru_text, source_label)
+            self.gui_log(f"RU ({code}): {ru_text}")
+        except sr.RequestError as exc:
+            self.gui_log(f"[ОШИБКА] Сервис распознавания недоступен: {exc}")
+        except Exception as exc:
+            self.gui_log(f"[ОШИБКА] Субтитры: {type(exc).__name__}: {exc}")
+            logger.exception("Subtitle pipeline error")
+        finally:
+            self._subtitle_busy = False
+
     # -- hotkey handlers ---------------------------------------------
     def _on_ptt_down(self) -> None:
-        if self.auto_mode:
-            self.gui_log("[INFO] Авто-режим активен — просто говорите.")
+        if self.auto_mode or self.subtitle_mode:
             return
         if not self.running:
             return
@@ -394,7 +470,7 @@ class App:
             self.gui_log(f"[ОШИБКА] Не удалось запустить микрофон: {exc}")
 
     def _on_ptt_up(self) -> None:
-        if self.auto_mode:
+        if self.auto_mode or self.subtitle_mode:
             return
         if not self.running:
             # Ignore stale releases so a stray release never runs the pipeline.

@@ -120,13 +120,16 @@ class Translator:
         s = str(exc).lower()
         return "429" in s or "too many requests" in s or "too_many_requests" in s
 
-    def _translate_mymemory(self, text: str) -> str:
+    def _translate_mymemory(self, text: str,
+                           source_lang: str = "ru",
+                           target_lang: Optional[str] = None) -> str:
         """
         Free, key-less fallback translation via the MyMemory REST API.
-        Uses plain ISO language codes (ru|en) and the stdlib only, so it has no
-        validator or bundled dependency that can crash on startup.
+        Uses plain ISO language codes (e.g. en|ru) and the stdlib only, so it
+        has no validator or bundled dependency that can crash on startup.
         """
-        params = {"q": text[:500], "langpair": f"ru|{self._target_lang}"}
+        target_lang = target_lang or self._target_lang
+        params = {"q": text[:500], "langpair": f"{source_lang}|{target_lang}"}
         if self.mymemory_email:
             params["de"] = self.mymemory_email
         url = (
@@ -146,10 +149,18 @@ class Translator:
             raise RuntimeError("MyMemory returned empty translation")
         return translated
 
-    def _try_google(self, text: str) -> Optional[str]:
+    def _try_google(self, text: str,
+                    source_lang: str = "ru",
+                    target_lang: Optional[str] = None) -> Optional[str]:
         # Single attempt, no sleeps: low latency. Cooldown handles repeats.
         try:
-            out = self.gt.translate(text)
+            if source_lang == "ru" and target_lang in (None, self._target_lang):
+                out = self.gt.translate(text)
+            else:
+                out = GoogleTranslator(
+                    source=source_lang,
+                    target=target_lang or self._target_lang,
+                ).translate(text)
             self.last_backend = "google"
             return out
         except Exception as exc:
@@ -160,9 +171,11 @@ class Translator:
                 logger.warning("Google translate error: %s", exc)
             return None
 
-    def _try_mymemory(self, text: str) -> Optional[str]:
+    def _try_mymemory(self, text: str,
+                      source_lang: str = "ru",
+                      target_lang: Optional[str] = None) -> Optional[str]:
         try:
-            out = self._translate_mymemory(text)
+            out = self._translate_mymemory(text, source_lang, target_lang)
             self.last_backend = "mymemory"
             return out
         except Exception as exc:
@@ -172,6 +185,41 @@ class Translator:
             else:
                 logger.warning("MyMemory error: %s", exc)
             return None
+
+    def speech_to_text_lang(self, audio_data: "sr.AudioData",
+                            language: str = "ru-RU") -> str:
+        """Recognise speech from ``audio_data`` in an arbitrary language."""
+        return self.recognizer.recognize_google(audio_data, language=language)
+
+    def translate_to(self, text: str,
+                     source_lang: str = "en",
+                     target_lang: str = "ru") -> str:
+        """
+        Translate ``text`` between arbitrary ISO language codes.
+
+        Used by the subtitle mode (EN/ES -> RU). Falls back Google -> MyMemory
+        with the same cooldown + throttling rules as the main translation path.
+        Returns ``self.last_backend`` ("google" / "mymemory").
+        Raises RuntimeError when every backend is unavailable.
+        """
+        if not text:
+            return ""
+        self._throttle()
+
+        if not self._on_cooldown("google"):
+            out = self._try_google(text, source_lang, target_lang)
+            if out:
+                return out
+
+        if not self._on_cooldown("mymemory"):
+            out = self._try_mymemory(text, source_lang, target_lang)
+            if out:
+                return out
+
+        raise RuntimeError(
+            "Translation unavailable (all free backends rate-limited/down). "
+            "Wait ~30 s or enter your email in the MyMemory field."
+        )
 
     def translate(self, text: str) -> str:
         """

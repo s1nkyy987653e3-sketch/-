@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import sys
+import tkinter as tk
 from typing import Callable, Dict, List, Optional, Tuple
 
 import customtkinter as ctk
@@ -39,6 +40,9 @@ class ConfigManager:
         "mymemory_email": "",
         # Monitor the translation in the user's own headphones.
         "monitor_enabled": True,
+        # Subtitle mode: EN/ES speech -> RU text overlay.
+        "subtitle_mode": False,
+        "subtitle_lang": "auto",      # auto | en | es
     }
 
     def __init__(self, path: Optional[str] = None) -> None:
@@ -104,13 +108,16 @@ class TranslatorGUI:
         self.voices = voices
         self.cb: Dict[str, Callable] = callbacks or {}
         self._running = False
+        self._subtitle_win = None
+        self._subtitle_label = None
+        self._subtitle_hide_handle = None
 
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
 
         self.root = ctk.CTk()
         self.root.title("Push-to-Talk Voice Translator for Gamers")
-        self.root.geometry("780x920")
+        self.root.geometry("780x1010")
         self.root.resizable(False, False)
 
         self._build_header()
@@ -217,6 +224,32 @@ class TranslatorGUI:
                             padx=14, pady=6, sticky="ew")
         row += 1
 
+        # --- Subtitles (EN/ES -> RU overlay) ---
+        self.subtitle_btn = ctk.CTkButton(
+            frame, text="📝  Включить субтитры (EN/ES → RU)", height=36,
+            font=ctk.CTkFont(size=12, weight="bold"),
+            command=self._on_subtitle_toggle)
+        self.subtitle_btn.grid(row=row, column=0, columnspan=2,
+                                padx=14, pady=6, sticky="ew")
+        row += 1
+
+        ctk.CTkLabel(frame, text="🌍  Язык источника:",
+                     anchor="w").grid(row=row, column=0, padx=14, pady=10, sticky="w")
+        self.subtitle_lang_map = {
+            "Авто (EN/ES)": "auto",
+            "English": "en",
+            "Español": "es",
+        }
+        self.subtitle_lang = ctk.CTkOptionMenu(
+            frame, values=list(self.subtitle_lang_map.keys()),
+            command=self._on_subtitle_lang_selected)
+        current_lang = self.config.get("subtitle_lang", "auto")
+        label_for = next((k for k, v in self.subtitle_lang_map.items()
+                         if v == current_lang), "Авто (EN/ES)")
+        self.subtitle_lang.set(label_for)
+        self.subtitle_lang.grid(row=row, column=1, padx=14, pady=10, sticky="ew")
+        row += 1
+
         # --- Hotkey rebind ---
         ctk.CTkLabel(frame, text="⌨  Клавиша Push-to-Talk:",
                      anchor="w").grid(row=row, column=0, padx=14, pady=10, sticky="w")
@@ -320,6 +353,17 @@ class TranslatorGUI:
         if callable(cb):
             cb()
 
+    def _on_subtitle_toggle(self) -> None:
+        cb = self.cb.get("subtitle_mode")
+        if callable(cb):
+            cb()
+
+    def _on_subtitle_lang_selected(self, label: str) -> None:
+        code = self.subtitle_lang_map.get(label, "auto")
+        cb = self.cb.get("subtitle_lang")
+        if callable(cb):
+            cb(code)
+
     # ------------------------------------------------------------------
     # State update methods (always marshalled onto the Tk loop)
     # ------------------------------------------------------------------
@@ -355,6 +399,89 @@ class TranslatorGUI:
                     text="🎙  Включить авто-режим (без клавиш)",
                     fg_color=["#3a7ebf", "#1f538d"])
         self.root.after(0, _u)
+
+    def set_subtitle_mode(self, active: bool) -> None:
+        def _u():
+            if active:
+                self.subtitle_btn.configure(
+                    text="⏹  Отключить субтитры", fg_color="#aa3333")
+            else:
+                self.subtitle_btn.configure(
+                    text="📝  Включить субтитры (EN/ES → RU)",
+                    fg_color=["#3a7ebf", "#1f538d"])
+        self.root.after(0, _u)
+
+    # ------------------------------------------------------------------
+    # Subtitle overlay (always-on-top, bottom-centre)
+    # ------------------------------------------------------------------
+    def _ensure_subtitle_win(self):
+        if self._subtitle_win is not None and self._subtitle_win.winfo_exists():
+            return
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-alpha", 0.94)
+        win.configure(bg="#111111")
+
+        frame = tk.Frame(win, bg="#111111")
+        frame.pack(fill="both", expand=True, padx=14, pady=10)
+
+        label = tk.Label(
+            frame, text="", bg="#111111", fg="white",
+            font=("Segoe UI", 20, "bold"),
+            wraplength=860, justify="center",
+            padx=18, pady=12)
+        label.pack(fill="both", expand=True)
+
+        win.update_idletasks()
+        screen_w = self.root.winfo_screenwidth()
+        screen_h = self.root.winfo_screenheight()
+        width = 880
+        height = win.winfo_height() or 120
+        x = (screen_w - width) // 2
+        y = max(10, screen_h - height - 120)
+        win.geometry(f"{width}x{height}+{x}+{y}")
+        self._subtitle_win = win
+        self._subtitle_label = label
+
+    def _cancel_subtitle_hide(self):
+        h = getattr(self, "_subtitle_hide_handle", None)
+        if h is not None:
+            try:
+                self.root.after_cancel(h)
+            except Exception:
+                pass
+            self._subtitle_hide_handle = None
+
+    def show_subtitle(self, text: str, source_label: str = "") -> None:
+        def _u():
+            self._cancel_subtitle_hide()
+            self._ensure_subtitle_win()
+            win = self._subtitle_win
+            label = self._subtitle_label
+            full = f"[{source_label}]  {text}" if source_label else text
+            label.configure(text=full)
+            win.update_idletasks()
+            win.deiconify()
+            win.lift()
+            win.attributes("-topmost", True)
+            self._subtitle_hide_handle = self.root.after(6000, self._hide_subtitle_now)
+        try:
+            self.root.after(0, _u)
+        except Exception:
+            pass
+
+    def _hide_subtitle_now(self):
+        self._subtitle_hide_handle = None
+        if self._subtitle_win is not None:
+            try:
+                self._subtitle_win.withdraw()
+            except Exception:
+                pass
+
+    def clear_subtitle(self) -> None:
+        self._cancel_subtitle_hide()
+        self._hide_subtitle_now()
 
     def set_running(self, running: bool) -> None:
         self._running = running
