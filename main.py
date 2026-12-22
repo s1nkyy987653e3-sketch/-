@@ -428,15 +428,23 @@ class App:
             if self.audio.get_max_amplitude(raw) < SILENCE_THRESHOLD:
                 return
             lang = self.config.get("subtitle_lang", "auto")
-            candidates = ([("en", "en-US"), ("es", "es-ES")] if lang == "auto"
-                          else [("en", "en-US")] if lang == "en"
-                          else [("es", "es-ES")])
+            if lang == "auto":
+                candidates = [("en", "en-US"), ("es", "es-ES"), ("ru", "ru-RU")]
+            elif lang == "en":
+                candidates = [("en", "en-US")]
+            elif lang == "es":
+                candidates = [("es", "es-ES")]
+            else:
+                candidates = [("ru", "ru-RU")]
             audio_data = sr.AudioData(raw, self.audio.sample_rate, 2)
+            # In auto mode: take the first candidate that recognises speech.
             chosen = None
             for code, speech_lang in candidates:
                 try:
                     text = self.translator.speech_to_text_lang(audio_data, speech_lang)
                     if text and text.strip():
+                        # Prefer Russian when EN/ES produce only garbled output —
+                        # if we are NOT in EN/ES-only mode, keep the first hit.
                         chosen = (code, text.strip())
                         break
                 except sr.UnknownValueError:
@@ -445,8 +453,12 @@ class App:
                 self.gui_log("[INFO] Субтитры: речь не распознана.")
                 return
             code, heard_text = chosen
-            ru_text = self.translator.translate_to(heard_text, code, "ru")
-            source_label = "EN" if code == "en" else "ES"
+            # Russian speech needs no translation — show it directly.
+            if code == "ru":
+                ru_text = heard_text
+            else:
+                ru_text = self.translator.translate_to(heard_text, code, "ru")
+            source_label = "EN" if code == "en" else "ES" if code == "es" else "RU"
             self.gui.show_subtitle(ru_text, source_label)
             self.gui_log(f"RU ({code}): {ru_text}")
         except sr.RequestError as exc:

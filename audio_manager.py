@@ -68,7 +68,7 @@ class AudioManager:
         self._auto_device: Optional[int] = None
         self._auto_silence_ms = 900
         self._auto_max_sec = 8.0
-        self._auto_speech_threshold = SILENCE_THRESHOLD
+        self._auto_speech_threshold = 800  # avoid false speech triggers on background audio
 
     # ------------------------------------------------------------------
     # Device enumeration

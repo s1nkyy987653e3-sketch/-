@@ -236,16 +236,17 @@ class TranslatorGUI:
         ctk.CTkLabel(frame, text="🌍  Язык источника:",
                      anchor="w").grid(row=row, column=0, padx=14, pady=10, sticky="w")
         self.subtitle_lang_map = {
-            "Авто (EN/ES)": "auto",
+            "Авто (EN/ES/RU)": "auto",
             "English": "en",
             "Español": "es",
+            "Русский": "ru",
         }
         self.subtitle_lang = ctk.CTkOptionMenu(
             frame, values=list(self.subtitle_lang_map.keys()),
             command=self._on_subtitle_lang_selected)
         current_lang = self.config.get("subtitle_lang", "auto")
         label_for = next((k for k, v in self.subtitle_lang_map.items()
-                         if v == current_lang), "Авто (EN/ES)")
+                         if v == current_lang), "Авто (EN/ES/RU)")
         self.subtitle_lang.set(label_for)
         self.subtitle_lang.grid(row=row, column=1, padx=14, pady=10, sticky="ew")
         row += 1
