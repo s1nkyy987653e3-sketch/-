@@ -453,12 +453,18 @@ class App:
                 self.gui_log("[INFO] Субтитры: речь не распознана.")
                 return
             code, heard_text = chosen
-            # Russian speech needs no translation — show it directly.
+            source_label = "EN" if code == "en" else "ES" if code == "es" else "RU"
+
+            # 1) Show the heard words IMMEDIATELY — the user understands the
+            #    message in one second. Then replace with the Russian below.
+            self.gui.show_subtitle(heard_text, source_label)
+
+            # 2) Russian speech needs no translation — show the words as-is.
             if code == "ru":
                 ru_text = heard_text
             else:
+                # 3) Translate to Russian and update the subtitle.
                 ru_text = self.translator.translate_to(heard_text, code, "ru")
-            source_label = "EN" if code == "en" else "ES" if code == "es" else "RU"
             self.gui.show_subtitle(ru_text, source_label)
             self.gui_log(f"RU ({code}): {ru_text}")
         except sr.RequestError as exc:
@@ -508,6 +514,9 @@ class App:
             audio_data = sr.AudioData(raw, self.audio.sample_rate, 2)
             ru_text = self.translator.speech_to_text(audio_data)
             self.gui_log(f"RU: {ru_text}")
+            # Instant feedback: show what was said right away, before
+            # translation/TTS so the user understands at a glance.
+            self.gui.show_subtitle(ru_text, "RU")
 
             # 3) Translate RU -> EN (Google, with MyMemory fallback on 429).
             en_text = self.translator.translate(ru_text)

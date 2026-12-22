@@ -67,7 +67,7 @@ class Translator:
         # Throttle consecutive translate calls to respect Google's ~5 req/s cap.
         self._lock = threading.Lock()
         self._last_call_ts = 0.0
-        self._min_gap = 0.8
+        self._min_gap = 0.3
         self.last_backend = "google"
         # ISO codes for the fallback HTTP endpoint (deep-translator's MyMemory
         # validator rejects ISO codes, so we talk to the REST API directly).

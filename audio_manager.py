@@ -193,7 +193,7 @@ class AudioManager:
     # ------------------------------------------------------------------
     def start_auto_capture(self, device: Optional[int],
                            on_utterance: Callable[[bytes], None],
-                           silence_ms: int = 900,
+                           silence_ms: int = 550,
                            max_sec: float = 8.0,
                            speech_threshold: Optional[int] = None) -> None:
         """
